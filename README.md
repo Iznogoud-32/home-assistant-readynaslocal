@@ -1,80 +1,27 @@
-# ReadyNAS Local Integration for Home Assistant
+# ReadyNAS Local 2.0.0 (fork)
 
-![HA Integration](https://img.shields.io/badge/Home%20Assistant-Custom%20Component-blue)
-
-A Home Assistant custom integration for NETGEAR ReadyNAS devices. Control and monitor your NAS directly through Home Assistant.
-## Compatibility
-
-- You must have ReadyNAS OS v9.6.3 or newer.
-- It has only been tested on ReadyNAS 104 & ReadyNAS Ultra 2 so far.
-  
-## Features
-
-- Monitor disk status and temperature
-- Track volume health and usage
-- View system information (CPU temperature, fan speed)
-- Shutdown capability via service call
-- Real-time status updates
-- SSL support with verification options
+Fork de [jasonwragg/home-assistant-readynaslocal](https://github.com/jasonwragg/home-assistant-readynaslocal) 1.3.1
+(licence MIT annoncée par le README d'origine). Même domaine `readynaslocal` : la configuration et les
+identifiants d'entités existants sont conservés. Rejoué avec un ReadyNAS 202 simulé (OS 6.10.10).
 
 ## Installation
+1. Sauvegarder Home Assistant.
+2. Dans HACS, retirer « ReadyNAS Local » (sinon une mise à jour écraserait le fork). Ne pas supprimer l'intégration dans « Appareils et services ».
+3. Copier `custom_components/readynaslocal` dans `/config/custom_components/` (remplacer le dossier entier).
+4. Redémarrer Home Assistant.
 
-### **HACS Installation**
+Retour arrière : réinstaller la version d'origine avec HACS et redémarrer.
 
-[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=jasonwragg&repository=home-assistant-readynaslocal&category=integration)
+## Changements
+- Un seul coordinateur : 6 requêtes par cycle de 30 s.
+- Capteurs par disque : erreurs ATA, température, série, firmware, vitesse, baie, volume.
+- Alerte « ATA Errors Increasing » : active si le compteur a augmenté sur les 30 derniers jours.
+  La référence est le compteur lu à la première mise en route. L'attribut `above_netgear_threshold` passe à vrai au-delà de +10.
+- Pourcentage utilisé corrigé. Tailles en GiB (valeurs inchangées, unité désormais exacte).
+- Santé et espace faible évalués sur tous les volumes.
+- Nouveaux indicateurs système et volume. Le sens des indicateurs « Firmware Update/Reset Flag » reste à confirmer.
+- Vérification du certificat TLS : réellement appliquée si `verify_ssl` est choisi à la configuration.
 
-1. Open **HACS** in Home Assistant.
-2. Go to **Integrations** → Click **+**.
-3. Add this repository: `https://github.com/jasonwragg/home-assistant-readynaslocal`
-4. Install and restart Home Assistant.
-
-### **Manual Installation**
-1. Copy the `readynaslocal` folder to your Home Assistant `custom_components/` directory.
-2. Restart Home Assistant.
-3. Go to **Settings** → **Devices & Services** → Add `ReadyNAS Local`.
-
-### Configuration
-
-The integration needs the following information:
-- Host: IP address or hostname of your ReadyNAS
-- Username: Admin username for the ReadyNAS
-- Password: Admin password
-- SSL Options: Enable/disable SSL verification
-
-## Entities Created
-
-### Sensors
-- CPU Temperature
-- Fan Speed
-- Disk Status (for each disk)
-  - Temperature
-  - Status
-  - Model information
-- Volume Information
-  - Health status
-  - Capacity
-  - Usage statistics
-  - RAID configuration
-
-### Buttons
-- Shutdown: Safely power off your ReadyNAS
-
-## Support
-
-Please [open an issue](https://github.com/jasonwragg/home-assistant-readynaslocal/issues/new) for support.
-
-## Contributing
-
-1. Fork the repository
-2. Create your feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add some amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
-
-## License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-## Disclaimer
-
-This integration is not affiliated with or endorsed by NETGEAR.
+## Crédits
+Intégration d'origine par [Jason Wragg](https://github.com/jasonwragg/home-assistant-readynaslocal).
+Ce fork n'est ni affilié à NETGEAR ni approuvé par lui.

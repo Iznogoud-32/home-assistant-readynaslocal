@@ -1,26 +1,18 @@
 {
-    "config": {
-        "flow_title": "Netgear ReadyNAS: {name}",
-        "step": {
-            "user": {
-                "title": "Connect to ReadyNAS",
-                "description": "Set up your Netgear ReadyNAS device.",
-                "data": {
-                    "host": "Host",
-                    "username": "Username",
-                    "password": "Password",
-                    "ssl": "Use SSL",
-                    "ignore_ssl_errors": "Ignore SSL certificate errors"
-                }
-            }
-        },
-        "error": {
-            "cannot_connect": "Failed to connect",
-            "invalid_auth": "Invalid authentication",
-            "unknown": "Unexpected error"
-        },
-        "abort": {
-            "already_configured": "Device is already configured"
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to ReadyNAS",
+        "data": {
+          "host": "Host",
+          "username": "Username",
+          "password": "Password",
+          "use_ssl": "Use HTTPS",
+          "verify_ssl": "Verify the TLS certificate"
         }
-    }
+      }
+    },
+    "error": {"cannot_connect": "Failed to connect", "invalid_auth": "Invalid authentication"},
+    "abort": {"already_configured": "Device is already configured"}
+  }
 }

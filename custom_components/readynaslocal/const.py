@@ -1,8 +1,6 @@
-"""Constants for ReadyNAS integration."""
+"""Constants for the ReadyNAS integration."""
 
 DOMAIN = "readynaslocal"
-CONF_HOST = "host"
-CONF_USERNAME = "username"
-CONF_PASSWORD = "password"
-CONF_USE_SSL = "use_ssl"
-CONF_IGNORE_SSL_ERRORS = "ignore_ssl_errors"
+SCAN_INTERVAL_SECONDS = 30
+# Netgear alerts when the ATA error count grows by more than 10 in 30 days.
+ATA_WINDOW_DAYS = 30

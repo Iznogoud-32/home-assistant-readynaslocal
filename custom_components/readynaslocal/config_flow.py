@@ -1,84 +1,41 @@
-"""Config flow for ReadyNAS integration."""
+"""Config flow for the ReadyNAS integration."""
 
 import voluptuous as vol
 from homeassistant import config_entries
-from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_SSL, CONF_USERNAME
 
-from .const import DOMAIN  # Add DOMAIN import
-from .pyreadynas import ReadyNASAPI
+from . import create_api
+from .const import DOMAIN
+from .pyreadynas import ReadyNASAuthError, ReadyNASError
+
+SCHEMA = vol.Schema(
+    {
+        vol.Required("host"): str,
+        vol.Required("username"): str,
+        vol.Required("password"): str,
+        vol.Optional("use_ssl", default=True): bool,
+        vol.Optional("verify_ssl", default=False): bool,
+    }
+)
 
 
 class ReadyNASConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
-    """Config flow for ReadyNAS integration."""
+    """Handle the setup form."""
 
     VERSION = 1
 
     async def async_step_user(self, user_input=None):
-        """Handle the initial step."""
-
-        if user_input is None:
-            return self.async_show_form(
-                step_id="user",
-                data_schema=vol.Schema(
-                    {
-                        vol.Required(CONF_HOST): str,
-                        vol.Required(CONF_USERNAME): str,
-                        vol.Required(CONF_PASSWORD): str,
-                        vol.Optional(CONF_SSL, default=True): bool,
-                        vol.Optional("ignore_ssl_errors", default=True): bool,
-                    }
-                ),
-            )
-
-        try:
-            # Initialize API with user input
-            api = ReadyNASAPI(
-                user_input[CONF_HOST],
-                user_input[CONF_USERNAME],
-                user_input[CONF_PASSWORD],
-                use_ssl=user_input.get(CONF_SSL, True),  # Changed default to True
-                ignore_ssl_errors=user_input.get("ignore_ssl_errors", True),
-            )
-
-            # Test connection
-            if not await api.get_health_info():
-                return self.async_show_form(
-                    step_id="user",
-                    data_schema=vol.Schema(
-                        {
-                            vol.Required(CONF_HOST): str,
-                            vol.Required(CONF_USERNAME): str,
-                            vol.Required(CONF_PASSWORD): str,
-                            vol.Optional(
-                                CONF_SSL, default=True
-                            ): bool,  # Changed default to True
-                            vol.Optional("ignore_ssl_errors", default=True): bool,
-                        }
-                    ),
-                    errors={"base": "cannot_connect"},
-                )
-
-            # Create unique ID based on host
-            await self.async_set_unique_id(f"readynas_{user_input[CONF_HOST]}")
+        errors = {}
+        if user_input is not None:
+            await self.async_set_unique_id(f"readynas_{user_input['host']}")
             self._abort_if_unique_id_configured()
-
-            return self.async_create_entry(
-                title=f"ReadyNAS ({user_input[CONF_HOST]})", data=user_input
-            )
-
-        except Exception:
-            return self.async_show_form(
-                step_id="user",
-                data_schema=vol.Schema(
-                    {
-                        vol.Required(CONF_HOST): str,
-                        vol.Required(CONF_USERNAME): str,
-                        vol.Required(CONF_PASSWORD): str,
-                        vol.Optional(
-                            CONF_SSL, default=True
-                        ): bool,  # Changed default to True
-                        vol.Optional("ignore_ssl_errors", default=True): bool,
-                    }
-                ),
-                errors={"base": "unknown"},
-            )
+            try:
+                await create_api(self.hass, user_input).get_health()
+            except ReadyNASAuthError:
+                errors["base"] = "invalid_auth"
+            except ReadyNASError:
+                errors["base"] = "cannot_connect"
+            else:
+                return self.async_create_entry(
+                    title=f"ReadyNAS ({user_input['host']})", data=user_input
+                )
+        return self.async_show_form(step_id="user", data_schema=SCHEMA, errors=errors)

@@ -1,0 +1,18 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connexion au ReadyNAS",
+        "data": {
+          "host": "Hôte",
+          "username": "Utilisateur",
+          "password": "Mot de passe",
+          "use_ssl": "Utiliser HTTPS",
+          "verify_ssl": "Vérifier le certificat TLS"
+        }
+      }
+    },
+    "error": {"cannot_connect": "Connexion impossible", "invalid_auth": "Identifiants refusés"},
+    "abort": {"already_configured": "Appareil déjà configuré"}
+  }
+}

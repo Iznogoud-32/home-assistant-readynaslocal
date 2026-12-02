@@ -1,3 +1,6 @@
+## v2.0.0
+- Fork : voir README.md.
+
 ## v1.3.1
 - Fixed manifest file
 - Throttle noisy CSRF logging for ReadyNAS integration

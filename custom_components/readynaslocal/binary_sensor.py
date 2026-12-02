@@ -1,221 +1,137 @@
-"""Binary sensors for ReadyNAS integration."""
+"""ReadyNAS problem indicators."""
 
-import logging
-from datetime import timedelta
+import time
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity import DeviceInfo, EntityCategory
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import (
-    CoordinatorEntity,
-    DataUpdateCoordinator,
-)
+from homeassistant.core import callback
+from homeassistant.helpers.entity import EntityCategory
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
-from .const import DOMAIN
-
-_LOGGER = logging.getLogger(__name__)
+from .const import ATA_WINDOW_DAYS, DOMAIN
+from .coordinator import ReadyNASEntity
+from .history import update_history
 
 
-async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
-):
-    """Set up ReadyNAS binary sensors."""
-    api = hass.data[DOMAIN][entry.entry_id]
-    host = entry.data["host"]
-
-    # Create coordinator with same SSL settings as initial setup
-    coordinator = DataUpdateCoordinator(
-        hass,
-        _LOGGER,
-        name=f"ReadyNAS {host}",
-        update_method=lambda: async_update_data(hass, entry, api),
-        update_interval=timedelta(seconds=30),
-    )
-
-    await coordinator.async_config_entry_first_refresh()
-    device_info = {
-        "identifiers": {(DOMAIN, f"readynas_{host}")},
-        "name": f"ReadyNAS ({host})",
-        "manufacturer": "NETGEAR",
-        "model": "ReadyNAS",
-    }
-    async_add_entities([ReadyNASHealthSensor(coordinator, entry, device_info)], True)
-    async_add_entities(
-        [ReadyNASVolumeLowSpaceSensor(coordinator, entry, device_info)], True
-    )
-    async_add_entities(
-        [ReadyNASResilverInProgressSensor(coordinator, entry, device_info)], True
-    )
-
-
-async def async_update_data(hass: HomeAssistant, entry: ConfigEntry, api):
-    """Fetch data from API."""
-    try:
-        # Ensure API is using correct SSL settings from config entry
-        api.use_ssl = entry.data.get("use_ssl", True)
-        api.protocol = "https" if api.use_ssl else "http"
-        api.url = f"{api.protocol}://{api.host}/dbbroker"
-        api.admin_url = f"{api.protocol}://{api.host}/admin/"
-
-        # Get the health info
-        health_info = await api.get_volume_info()
-        _LOGGER.debug("Health info received: %s", health_info)  # Add debug logging
-
-        if health_info and isinstance(health_info, list) and health_info:
-            # Get the first volume's health status
-            volume = health_info[0]  # Get first volume
-            data = {
-                "health": volume.get("health", "unknown"),
-                "volumes": health_info,  # Include the full volumes list
-            }
-            _LOGGER.debug("Returning data: %s", data)  # Add debug logging
-            return data
-
-        _LOGGER.warning("No health info received from API")  # Add warning logging
-        return None
-
-    except Exception as err:
-        _LOGGER.error("Error updating ReadyNAS data: %s", err)
-        return None
-
-
-class ReadyNASVolumeLowSpaceSensor(CoordinatorEntity, BinarySensorEntity):
-    """Binary sensor for ReadyNAS volume low space status."""
-
-    _attr_has_entity_name = True
+class ReadyNASProblem(ReadyNASEntity, BinarySensorEntity):
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
 
-    def __init__(self, coordinator, config_entry, device_info):
-        """Initialize the binary sensor."""
+    def __init__(self, coordinator, unique_id, name, is_on, attributes=None):
         super().__init__(coordinator)
-        self._attr_unique_id = f"{config_entry.entry_id}_volume_low_space"
-        self._attr_name = "Volume Low Space"
-        self._attr_device_info = DeviceInfo(**device_info) if device_info else None
+        self._attr_unique_id = unique_id
+        self._attr_name = name
+        self._is_on = is_on
+        self._attributes = attributes
 
     @property
     def is_on(self):
-        """Return True if the volume space is low."""
-        if not self.coordinator.data or "volumes" not in self.coordinator.data:
-            return None
-
-        # Get first volume's data
-        if self.coordinator.data["volumes"]:
-            volume = self.coordinator.data["volumes"][0]
-            used_percentage = volume.get("used_percentage", 0)
-            used_converted = round(used_percentage / 1000, 1)
-            # Return True if used percentage is above 90%
-            return used_converted > 90 if used_converted is not None else None
-
-        return None
+        return self._is_on(self.coordinator.data)
 
     @property
     def extra_state_attributes(self):
-        """Return the state attributes."""
-        if not self.coordinator.data or "volumes" not in self.coordinator.data:
-            return {}
-
-        if self.coordinator.data["volumes"]:
-            volume = self.coordinator.data["volumes"][0]
-            return {
-                "used_percentage": round(volume.get("used_percentage", 0), 1),
-                "free_gb": round(volume.get("free_gb", 0), 2),
-            }
-        return {}
+        return self._attributes(self.coordinator.data) if self._attributes else None
 
 
-class ReadyNASResilverInProgressSensor(CoordinatorEntity, BinarySensorEntity):
-    """Binary sensor for ReadyNAS resilver progress."""
+class StoredHistory(ExtraStoredData):
+    def __init__(self, history):
+        self.history = history
 
-    _attr_has_entity_name = True
-    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    def as_dict(self):
+        return {"history": self.history}
+
+
+class ReadyNASATAIncrease(ReadyNASEntity, BinarySensorEntity, RestoreEntity):
+    """On while the ATA error count has grown within the last 30 days."""
+
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
 
-    def __init__(self, coordinator, config_entry, device_info):
-        """Initialize the binary sensor."""
+    def __init__(self, coordinator, entry, index, disk_id):
         super().__init__(coordinator)
-        self._attr_unique_id = f"{config_entry.entry_id}_resilver_in_progress"
-        self._attr_name = "Resilver In Progress"
-        self._attr_device_info = DeviceInfo(**device_info) if device_info else None
+        self._disk_id = disk_id
+        self._history = None
+        self._increase = None
+        self._attr_unique_id = f"{entry.entry_id}_disk_{index}_ata_increase"
+        self._attr_name = f"Disk {index + 1} ATA Errors Increasing"
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        stored = await self.async_get_last_extra_data()
+        if stored:
+            self._history = stored.as_dict().get("history")
+        self._evaluate()
+
+    def _evaluate(self):
+        disk = self.disk(self._disk_id)
+        if disk is None or disk.get("ata_errors") is None:
+            self._increase = None
+            return
+        self._history, self._increase = update_history(
+            self._history, disk.get("serial"), disk["ata_errors"],
+            time.time(), ATA_WINDOW_DAYS * 86400)
+
+    @callback
+    def _handle_coordinator_update(self):
+        if self.coordinator.last_update_success:
+            self._evaluate()
+        super()._handle_coordinator_update()
+
+    @property
+    def extra_restore_state_data(self):
+        return StoredHistory(self._history)
 
     @property
     def is_on(self):
-        """Return True if a resilver operation is currently running."""
-        if not self.coordinator.data or "volumes" not in self.coordinator.data:
-            return None
-
-        for volume in self.coordinator.data["volumes"]:
-            progress = volume.get("resilver_progress")
-            time_remaining = volume.get("resilver_time_remaining_min")
-            if progress is not None or time_remaining is not None:
-                # Consider resilvering active when reported progress is between 0-100
-                if progress is not None and 0 < progress < 100:
-                    return True
-                # Some firmware may only report time remaining
-                if time_remaining is not None and time_remaining > 0:
-                    return True
-        return False
+        return None if self._increase is None else self._increase > 0
 
     @property
     def extra_state_attributes(self):
-        """Return additional resilver attributes."""
-        attributes = {}
-
-        if not self.coordinator.data or "volumes" not in self.coordinator.data:
-            return attributes
-
-        resilver_volumes = []
-        for volume in self.coordinator.data["volumes"]:
-            progress = volume.get("resilver_progress")
-            time_remaining = volume.get("resilver_time_remaining_min")
-            if progress is not None or time_remaining is not None:
-                resilver_volumes.append(
-                    {
-                        "name": volume.get("name"),
-                        "resilver_progress": progress,
-                        "resilver_time_remaining_min": time_remaining,
-                    }
-                )
-
-        if resilver_volumes:
-            attributes["volumes"] = resilver_volumes
-
-        return attributes
-
-
-class ReadyNASHealthSensor(CoordinatorEntity, BinarySensorEntity):
-    """Binary sensor for ReadyNAS health status."""
-
-    _attr_has_entity_name = True
-    _attr_entity_category = EntityCategory.DIAGNOSTIC
-    _attr_device_class = BinarySensorDeviceClass.PROBLEM
-
-    def __init__(self, coordinator, config_entry, device_info):
-        """Initialize the binary sensor."""
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{config_entry.entry_id}_health_status"
-        self._attr_name = "Health Status"
-        self._attr_device_info = DeviceInfo(**device_info) if device_info else None
-
-    @property
-    def is_on(self):
-        """Return True if the health status is degraded."""
-        if not self.coordinator.data:
-            return None
-        health_status = self.coordinator.data.get("health")
-        # Return True if health status is anything other than REDUNDANT
-        return health_status != "REDUNDANT" if health_status else None
-
-    @property
-    def extra_state_attributes(self):
-        """Return the state attributes."""
-        if not self.coordinator.data:
-            return {}
+        disk = self.disk(self._disk_id) or {}
         return {
-            "health_status": self.coordinator.data.get("health", "unknown"),
+            "increase_30_days": self._increase,
+            "ata_errors": disk.get("ata_errors"),
+            "above_netgear_threshold": None if self._increase is None else self._increase > 10,
         }
+
+
+def resilvering(volume):
+    progress = volume["resilver_progress"]
+    remaining = volume["resilver_time_remaining_min"]
+    return (progress is not None and 0 < progress < 100) or bool(remaining and remaining > 0)
+
+
+async def async_setup_entry(hass, entry, async_add_entities):
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+    entities = []
+
+    def add(key, name, is_on, attributes=None):
+        entities.append(ReadyNASProblem(
+            coordinator, f"{entry.entry_id}_{key}", name, is_on, attributes))
+
+    add("health_status", "Health Status",
+        lambda d: any(v["health"] != "REDUNDANT" for v in d["volumes"]) if d["volumes"] else None,
+        lambda d: {"health_status": ", ".join(v["health"] for v in d["volumes"])})
+    add("volume_low_space", "Volume Low Space",
+        lambda d: any((v["used_percentage"] or 0) > 90 for v in d["volumes"]),
+        lambda d: {"volumes": {v["name"]: v["used_percentage"] for v in d["volumes"]}})
+    add("resilver_in_progress", "Resilver In Progress",
+        lambda d: any(resilvering(v) for v in d["volumes"]))
+    add("volume_read_only", "Volume Read Only",
+        lambda d: any(v["read_only"] for v in d["volumes"]))
+    for key, name, group in (("cpu_problem", "CPU Temperature Problem", "cpu"),
+                             ("fan_problem", "Fan Problem", "fan")):
+        add(key, name, lambda d, g=group:
+            None if d[g].get("status") is None else d[g]["status"] != "ok")
+    for key, name in (("safe_mode", "Safe Mode"), ("os_root_corrupt", "OS Root Corrupt")):
+        add(key, name, lambda d, k=key: d["system"].get(k))
+    for key, name in (("firmware_update", "Firmware Update Flag"),
+                      ("firmware_reset", "Firmware Reset Flag")):
+        add(key, name, lambda d, k=key:
+            None if d["flags"].get(k) is None else d["flags"][k] != 0)
+
+    entities.extend(
+        ReadyNASATAIncrease(coordinator, entry, index, disk["id"])
+        for index, disk in enumerate(coordinator.data["disks"]))
+    async_add_entities(entities)
